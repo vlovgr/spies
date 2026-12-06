@@ -1,4 +1,4 @@
-# 🕵️ Spies
+# Spies <img src="docs/img/logo.svg" align="right" height="130" alt="" />
 
 Spies is a functional [Memcached](https://www.memcached.org) library based on [SpyMemcached](https://github.com/amazonwebservices/aws-elasticache-cluster-client-memcached-for-java) and [Cats Effect](https://github.com/typelevel/cats-effect).<br>
 The library is inspired by [Shade](https://github.com/monix/shade) and [ScalaCache](https://github.com/cb372/scalacache) but with a pure functional interface.
