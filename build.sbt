@@ -2,30 +2,32 @@ import com.typesafe.tools.mima.core._
 
 val catsEffectVersion = "3.7.1"
 val circeVersion = "0.14.17"
-val elasticacheJavaClusterClientVersion = "1.2.5"
+val fs2Version = "3.16.0"
 val munitCatsEffectVersion = "2.2.1"
 val munitScalaCheckVersion = "1.3.1"
 val scala213Version = "2.13.18"
 val scala3Version = "3.3.9"
 val scalaCheckEffectMunitVersion = "2.1.0"
-val slf4jVersion = "2.0.20"
-val testcontainersVersion = "2.0.5"
+val scalaJavaTimeVersion = "2.7.0" // later versions require Scala 3.9
 
 inThisBuild(
   Seq(
     crossScalaVersions := Seq(scala213Version, scala3Version),
     developers := List(tlGitHubDev("vlovgr", "Viktor Rudebeck")),
+    githubWorkflowBuildPreamble ++= nativeBrewInstallWorkflowSteps.value,
     githubWorkflowJavaVersions := Seq(JavaSpec.temurin("17")),
+    githubWorkflowOSes := Seq("ubuntu-24.04"), // Scala Native requires Clang 15
     githubWorkflowTargetBranches := Seq("**"),
     licenses := Seq(License.Apache2),
     mimaBinaryIssueFilters += ProblemFilters.exclude[Problem]("spies.internal.*"),
+    nativeBrewInstallCond := Some("matrix.project == 'rootNative'"),
     organization := "com.magine",
     organizationName := "Magine Pro",
     scalaVersion := scala3Version,
     semanticdbEnabled := true,
     semanticdbVersion := scalafixSemanticdb.revision,
     startYear := Some(2025),
-    tlBaseVersion := "5.0",
+    tlBaseVersion := "6.0",
     tlCiHeaderCheck := true,
     tlCiScalafixCheck := true,
     tlCiScalafmtCheck := true,
@@ -39,29 +41,33 @@ inThisBuild(
 lazy val root = tlCrossRootProject
   .aggregate(core, circe, unidocs)
 
-lazy val core = crossProject(JVMPlatform)
+lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .in(file("modules/core"))
   .settings(headerSettings)
-  .settings(name := "spies")
-  .jvmSettings(
+  .settings(
+    name := "spies",
     libraryDependencies ++= Seq(
-      "com.amazonaws" % "elasticache-java-cluster-client" % elasticacheJavaClusterClientVersion,
-      "org.typelevel" %% "cats-effect-std" % catsEffectVersion,
-      "org.slf4j" % "slf4j-nop" % slf4jVersion % Test,
-      "org.testcontainers" % "testcontainers" % testcontainersVersion % Test,
-      "org.typelevel" %% "munit-cats-effect" % munitCatsEffectVersion % Test,
-      "org.typelevel" %% "scalacheck-effect-munit" % scalaCheckEffectMunitVersion % Test,
+      "co.fs2" %%% "fs2-io" % fs2Version,
+      "org.typelevel" %%% "cats-effect-std" % catsEffectVersion,
+      "org.typelevel" %%% "munit-cats-effect" % munitCatsEffectVersion % Test,
+      "org.typelevel" %%% "scalacheck-effect-munit" % scalaCheckEffectMunitVersion % Test
     )
   )
+  .jsSettings(
+    libraryDependencies += "io.github.cquiroz" %%% "scala-java-time" % scalaJavaTimeVersion,
+    scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule))
+  )
+  .nativeEnablePlugins(ScalaNativeBrewedConfigPlugin)
+  .nativeSettings(Test / nativeBrewFormulas += "openssl")
 
-lazy val circe = crossProject(JVMPlatform)
+lazy val circe = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .in(file("modules/circe"))
   .settings(headerSettings)
-  .settings(name := "spies-circe")
-  .jvmSettings(
+  .settings(
+    name := "spies-circe",
     libraryDependencies ++= Seq(
-      "io.circe" %% "circe-parser" % circeVersion,
-      "org.scalameta" %% "munit-scalacheck" % munitScalaCheckVersion % Test
+      "io.circe" %%% "circe-parser" % circeVersion,
+      "org.scalameta" %%% "munit-scalacheck" % munitScalaCheckVersion % Test
     )
   )
   .dependsOn(core)
@@ -104,7 +110,6 @@ lazy val docs = project
       mdocVariables := mdocVariables.value
         .updated("CATS_EFFECT_VERSION", catsEffectVersion)
         .updated("CIRCE_VERSION", circeVersion)
-        .updated("ELASTICACHE_JAVA_CLUSTER_CLIENT_VERSION", elasticacheJavaClusterClientVersion)
         .updated("MAJOR_VERSION", majorVersion(version.value))
         .updated("ORGANIZATION", (ThisBuild / organization).value)
         .updated("SCALA_DOCS_VERSION", majorMinorVersion(scalaVersion.value))

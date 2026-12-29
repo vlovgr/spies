@@ -19,11 +19,12 @@ package spies
 
 import cats.Invariant
 import java.nio.charset.StandardCharsets
+import scodec.bits.ByteVector
 
 sealed abstract class Codec[A] {
-  def encode(value: A): Array[Byte]
+  def encode(value: A): ByteVector
 
-  def decode(bytes: Array[Byte]): Either[DecodeError, A]
+  def decode(bytes: ByteVector): Either[DecodeError, A]
 
   final def imap[B](f: A => B)(g: B => A): Codec[B] =
     Codec.instance(
@@ -45,16 +46,16 @@ object Codec {
     codec
 
   def instance[A](
-    encode: A => Array[Byte],
-    decode: Array[Byte] => Either[DecodeError, A]
+    encode: A => ByteVector,
+    decode: ByteVector => Either[DecodeError, A]
   ): Codec[A] = {
     val _encode = encode
     val _decode = decode
     new Codec[A] {
-      override def encode(value: A): Array[Byte] =
+      override def encode(value: A): ByteVector =
         _encode(value)
 
-      override def decode(bytes: Array[Byte]): Either[DecodeError, A] =
+      override def decode(bytes: ByteVector): Either[DecodeError, A] =
         _decode(bytes)
 
       override def toString: String =
@@ -62,37 +63,46 @@ object Codec {
     }
   }
 
-  implicit val codecArrayByte: Codec[Array[Byte]] =
-    Codec.instance(bytes => bytes, bytes => Right(bytes))
-
-  implicit val codecBoolean: Codec[Boolean] =
+  private def fixedLength[A](
+    length: Int,
+    encode: A => Array[Byte],
+    decode: Array[Byte] => A
+  ): Codec[A] =
     Codec.instance(
-      value => Array(if (value) 1.asInstanceOf[Byte] else 0.asInstanceOf[Byte]),
+      value => ByteVector.view(encode(value)),
       bytes =>
-        if (bytes.length == 1)
-          Right(bytes(0) == 1.asInstanceOf[Byte])
-        else Left(DecodeError(s"unexpected length ${bytes.length}, expected 1"))
+        if (bytes.length == length.toLong)
+          Right(decode(bytes.toArrayUnsafe))
+        else Left(DecodeError(s"unexpected length ${bytes.length}, expected $length"))
     )
 
+  implicit val codecBoolean: Codec[Boolean] =
+    fixedLength(
+      1,
+      value => Array(if (value) 1.asInstanceOf[Byte] else 0.asInstanceOf[Byte]),
+      bytes => bytes(0) == 1.asInstanceOf[Byte]
+    )
+
+  implicit val codecByteVector: Codec[ByteVector] =
+    Codec.instance(bytes => bytes, bytes => Right(bytes))
+
   implicit val codecChar: Codec[Char] =
-    Codec.instance(
+    fixedLength(
+      2,
       value =>
         Array(
           (value >>> 8).asInstanceOf[Byte],
           value.asInstanceOf[Byte]
         ),
       bytes =>
-        if (bytes.length == 2)
-          Right {
-            ((bytes(0).asInstanceOf[Int] & 255) << 8 |
-              bytes(1).asInstanceOf[Int] & 255)
-              .asInstanceOf[Char]
-          }
-        else Left(DecodeError(s"unexpected length ${bytes.length}, expected 2"))
+        ((bytes(0).asInstanceOf[Int] & 255) << 8 |
+          bytes(1).asInstanceOf[Int] & 255)
+          .asInstanceOf[Char]
     )
 
   implicit val codecInt: Codec[Int] =
-    Codec.instance(
+    fixedLength(
+      4,
       value =>
         Array(
           (value >>> 24).asInstanceOf[Byte],
@@ -101,18 +111,15 @@ object Codec {
           value.asInstanceOf[Byte]
         ),
       bytes =>
-        if (bytes.length == 4)
-          Right {
-            (bytes(0).asInstanceOf[Int] & 255) << 24 |
-              (bytes(1).asInstanceOf[Int] & 255) << 16 |
-              (bytes(2).asInstanceOf[Int] & 255) << 8 |
-              bytes(3).asInstanceOf[Int] & 255
-          }
-        else Left(DecodeError(s"unexpected length ${bytes.length}, expected 4"))
+        (bytes(0).asInstanceOf[Int] & 255) << 24 |
+          (bytes(1).asInstanceOf[Int] & 255) << 16 |
+          (bytes(2).asInstanceOf[Int] & 255) << 8 |
+          bytes(3).asInstanceOf[Int] & 255
     )
 
   implicit val codecLong: Codec[Long] =
-    Codec.instance(
+    fixedLength(
+      8,
       value =>
         Array(
           (value >>> 56).asInstanceOf[Byte],
@@ -125,18 +132,14 @@ object Codec {
           value.asInstanceOf[Byte]
         ),
       bytes =>
-        if (bytes.length == 8)
-          Right {
-            (bytes(0).asInstanceOf[Long] & 255) << 56 |
-              (bytes(1).asInstanceOf[Long] & 255) << 48 |
-              (bytes(2).asInstanceOf[Long] & 255) << 40 |
-              (bytes(3).asInstanceOf[Long] & 255) << 32 |
-              (bytes(4).asInstanceOf[Long] & 255) << 24 |
-              (bytes(5).asInstanceOf[Long] & 255) << 16 |
-              (bytes(6).asInstanceOf[Long] & 255) << 8 |
-              bytes(7).asInstanceOf[Long] & 255
-          }
-        else Left(DecodeError(s"unexpected length ${bytes.length}, expected 8"))
+        (bytes(0).asInstanceOf[Long] & 255) << 56 |
+          (bytes(1).asInstanceOf[Long] & 255) << 48 |
+          (bytes(2).asInstanceOf[Long] & 255) << 40 |
+          (bytes(3).asInstanceOf[Long] & 255) << 32 |
+          (bytes(4).asInstanceOf[Long] & 255) << 24 |
+          (bytes(5).asInstanceOf[Long] & 255) << 16 |
+          (bytes(6).asInstanceOf[Long] & 255) << 8 |
+          bytes(7).asInstanceOf[Long] & 255
     )
 
   implicit val codecDouble: Codec[Double] =
@@ -158,25 +161,28 @@ object Codec {
     }
 
   implicit val codecShort: Codec[Short] =
-    Codec.instance(
+    fixedLength(
+      2,
       value =>
         Array(
           (value >>> 8).asInstanceOf[Byte],
           value.asInstanceOf[Byte]
         ),
       bytes =>
-        if (bytes.length == 2)
-          Right {
-            ((bytes(0).asInstanceOf[Short] & 255) << 8 |
-              bytes(1).asInstanceOf[Short] & 255)
-              .asInstanceOf[Short]
-          }
-        else Left(DecodeError(s"unexpected length ${bytes.length}, expected 2"))
+        ((bytes(0).asInstanceOf[Short] & 255) << 8 |
+          bytes(1).asInstanceOf[Short] & 255)
+          .asInstanceOf[Short]
     )
 
+  /**
+    * Codec for strings, using UTF-8.
+    *
+    * Bytes which are not valid UTF-8 are replaced when decoding,
+    * while `ByteVector.decodeUtf8` would result in an error.
+    */
   implicit val codecString: Codec[String] =
     Codec.instance(
-      _.getBytes(StandardCharsets.UTF_8),
-      bytes => Right(new String(bytes, StandardCharsets.UTF_8))
+      value => ByteVector.view(value.getBytes(StandardCharsets.UTF_8)),
+      bytes => Right(new String(bytes.toArrayUnsafe, StandardCharsets.UTF_8))
     )
 }

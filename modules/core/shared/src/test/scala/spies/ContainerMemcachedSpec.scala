@@ -17,23 +17,12 @@
 
 package spies
 
-import net.spy.memcached.compat.log.AbstractLogger
-import net.spy.memcached.compat.log.Level
+import cats.effect.IO
+import cats.effect.Resource
 
-final class NopLogger(name: String) extends AbstractLogger(name) {
-  override def isDebugEnabled: Boolean =
-    false
-
-  override def isInfoEnabled: Boolean =
-    false
-
-  override def isTraceEnabled: Boolean =
-    false
-
-  override def log(
-    level: Level,
-    message: Any,
-    e: Throwable
-  ): Unit =
-    ()
+final class ContainerMemcachedSpec extends ContainerMemcachedSuite {
+  override def container: Resource[IO, Memcached[IO]] =
+    MemcachedContainer
+      .resource()
+      .flatMap(container => configure(MemcachedBuilder[IO](container.address)).build)
 }

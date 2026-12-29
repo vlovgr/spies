@@ -20,7 +20,6 @@ package spies.internal
 import cats.MonadThrow
 import cats.effect.kernel.Temporal
 import cats.syntax.all.*
-import java.time.Instant
 import scala.concurrent.duration.*
 import spies.MemcachedError
 
@@ -30,7 +29,7 @@ private[spies] object expiry {
   )(
     implicit F: Temporal[F]
   ): F[Int] =
-    F.realTimeInstant.flatMap(expiryTime(duration, _))
+    F.realTime.flatMap(expiryTime(duration, _))
 
   /**
     * Returns an effect with an expiration value accepted by Memcached.
@@ -47,10 +46,12 @@ private[spies] object expiry {
     *   less than 1 second results in a [[MemcachedError]].
     * - Any duration which results in an epoch time which would exceed
     *  `Int.MaxValue` also results in a [[MemcachedError]].
+    *
+    * @param now the time since the epoch
     */
   def expiryTime[F[_]](
     duration: Duration,
-    now: Instant
+    now: FiniteDuration
   )(
     implicit F: MonadThrow[F]
   ): F[Int] =
@@ -60,21 +61,11 @@ private[spies] object expiry {
       F.raiseError(MemcachedError(s"invalid memcached expiry time: $duration"))
     else if (duration < thirtyDaysOneSecond)
       F.pure(duration.toSeconds.toInt)
-    else
-      F.catchNonFatal(now.plusSeconds(duration.toSeconds).toEpochMilli / 1000L)
-        .adaptErr { case error =>
-          MemcachedError(
-            s"error while generating epoch for memcached expiry time $duration: ${error.getMessage}"
-          )
-        }
-        .flatMap {
-          case epoch if epochMinValue <= epoch && epoch <= epochMaxValue =>
-            F.pure(epoch.toInt)
-          case epoch =>
-            F.raiseError(
-              MemcachedError(s"invalid epoch $epoch for memcached expiry time: $duration")
-            )
-        }
+    else {
+      val epoch = now.toSeconds + duration.toSeconds
+      if (epochMinValue <= epoch && epoch <= epochMaxValue) F.pure(epoch.toInt)
+      else F.raiseError(MemcachedError(s"invalid epoch $epoch for memcached expiry time: $duration"))
+    }
 
   private[expiry] val oneSecond: FiniteDuration =
     1.second

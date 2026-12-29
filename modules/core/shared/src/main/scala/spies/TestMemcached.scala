@@ -23,6 +23,7 @@ import cats.kernel.Order
 import cats.syntax.all.*
 import java.time.Instant
 import scala.concurrent.duration.*
+import scodec.bits.ByteVector
 import spies.TestMemcached.Entry
 import spies.internal.expiry.*
 
@@ -41,7 +42,7 @@ object TestMemcached {
     *
     * An `expiresAt` of `None` is used to denote no expiry time.
     */
-  final case class Entry(bytes: Array[Byte], expiresAt: Option[Instant])
+  final case class Entry(bytes: ByteVector, expiresAt: Option[Instant])
 
   def empty[F[_]](
     implicit F: Temporal[F]
@@ -64,6 +65,10 @@ object TestMemcached {
       private implicit val instantOrder: Order[Instant] =
         Order.fromLessThan((x, y) => x.isBefore(y))
 
+      // This is the same as `F.realTimeInstant`, which doesn't exist for Scala.js
+      private val realTimeInstant: F[Instant] =
+        F.realTime.map(time => Instant.EPOCH.plusNanos(time.toNanos))
+
       private def cleanup(entries: Map[String, Entry], now: Instant): Map[String, Entry] =
         entries.collect {
           case (key, entry) if entry.expiresAt.fold(true)(_ >= now) =>
@@ -83,7 +88,7 @@ object TestMemcached {
           .traverse(entry => codec.decode(entry.bytes))
 
       private def expiresAt(expiry: Duration, now: Instant): F[Option[Instant]] =
-        expiryTime(expiry, now).map { expiryTime =>
+        expiryTime(expiry, now.toEpochMilli.millis).map { expiryTime =>
           if (expiryTime != 0)
             Some {
               if (expiryTime <= 60 * 60 * 24 * 30)
@@ -135,7 +140,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[(Option[A], (A, Duration) => F[Boolean])] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           ref.access.map { case (entries, update) =>
             decode(entries, key, now).map { oa =>
               val updateEntry = (a: A, expiry: Duration) =>
@@ -156,7 +161,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[Boolean] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           expiresAt(expiry, now).flatMap { expiresAt =>
             ref.modify { entries =>
               val entry =
@@ -176,7 +181,7 @@ object TestMemcached {
         }
 
       override def cached: F[Map[String, Entry]] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           ref.get.map { entries =>
             entries.collect {
               case (key, entry) if entry.expiresAt.fold(true)(_ >= now) =>
@@ -186,7 +191,7 @@ object TestMemcached {
         }
 
       override def delete(key: String): F[Boolean] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           ref.modify { entries =>
             val exists = entries.get(key).exists(_.expiresAt.fold(true)(_ >= now))
             (cleanup(entries - key, now), exists)
@@ -198,7 +203,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[Option[A]] =
-        F.realTimeInstant.flatMap(now => ref.get.map(decode(_, key, now)).rethrow)
+        realTimeInstant.flatMap(now => ref.get.map(decode(_, key, now)).rethrow)
 
       override def getAndSet[A](
         key: String,
@@ -260,7 +265,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[B] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           ref.modify { entries =>
             decode(entries, key, now) match {
               case Right(oa) =>
@@ -286,7 +291,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[Unit] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           expiresAt(expiry, now).flatMap { expiresAt =>
             val entry = Entry(codec.encode(value), expiresAt)
             ref.update(entries => cleanup(entries.updated(key, entry), now))
@@ -294,7 +299,7 @@ object TestMemcached {
         }
 
       override def touch(key: String, expiry: Duration): F[Boolean] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           expiresAt(expiry, now).flatMap { expiresAt =>
             ref.modify { entries =>
               val updatedEntry =
@@ -322,7 +327,7 @@ object TestMemcached {
       )(
         implicit codec: Codec[A]
       ): F[Option[B]] =
-        F.realTimeInstant.flatMap { now =>
+        realTimeInstant.flatMap { now =>
           expiresAt(expiry, now).flatMap { expiresAt =>
             ref.tryModify { entries =>
               decode(entries, key, now) match {
