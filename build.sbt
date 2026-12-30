@@ -1,6 +1,6 @@
 import com.typesafe.tools.mima.core._
 
-val catsEffectVersion = "3.7.1"
+val catsEffectVersion = "3.7.2"
 val circeVersion = "0.14.17"
 val elasticacheJavaClusterClientVersion = "1.2.5"
 val munitCatsEffectVersion = "2.2.1"
